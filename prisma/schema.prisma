@@ -1,0 +1,711 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DeviceType {
+  POS
+  TABLET
+  BAR
+  KIOSK
+  KDS
+  OTHER
+}
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+  DELIVERY
+  BAR
+}
+
+enum OrderStatus {
+  OPEN
+  SENT_TO_KITCHEN
+  PARTIALLY_PAID
+  PAID
+  VOIDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  VOUCHER
+  ROOM
+  EXTERNAL
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  REFUNDED
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  SEATED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ReservationSource {
+  PHONE
+  WALK_IN
+  ONLINE
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+  ARCHIVED
+}
+
+enum KdsStatus {
+  PENDING
+  IN_PROGRESS
+  READY
+  SERVED
+}
+
+enum MembershipLevel {
+  SILVER
+  GOLD
+  VIP
+}
+
+enum ReportType {
+  DAILY
+  SHIFT
+  CUSTOM
+}
+
+enum SavedFilterScope {
+  ORDERS
+  SALES
+  TABLES
+  GUESTS
+}
+
+enum KitchenTicketStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+
+enum OrderItemStatus {
+  ACTIVE
+  VOID
+}
+
+/**
+ * CORE / LOCATION
+ */
+
+model RestaurantLocation {
+  id        Int      @id @default(autoincrement())
+  name      String
+  code      String?
+  timezone  String?
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  terminals       Terminal[]
+  areas           Area[]
+  tables          Table[]
+  users           User[]
+  menuCategories  MenuCategory[]
+  menuItems       MenuItem[]
+  modifierGroups  ModifierGroup[]
+  guests          Guest[]
+  kdsStations     KDSStation[]
+  shifts          Shift[]
+  reservations    Reservation[]
+  orders          Order[]
+  reportSnapshots ReportSnapshot[]
+  displayLayouts  DisplayLayout[]
+  savedFilters    SavedFilter[]
+  sessions        Session[]        @relation("LocationSessions")
+
+  kitchenTickets KitchenTicket[]
+}
+
+/**
+ * TERMINALS, KDS
+ */
+
+model Terminal {
+  id           Int        @id @default(autoincrement())
+  locationId   Int
+  name         String
+  code         String?
+  deviceType   DeviceType
+  kdsStationId Int?
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  location   RestaurantLocation @relation(fields: [locationId], references: [id])
+  kdsStation KDSStation?        @relation(fields: [kdsStationId], references: [id])
+
+  shifts         Shift[]
+  orders         Order[]
+  payments       Payment[]
+  displayLayouts DisplayLayout[]
+
+  kitchenTickets KitchenTicket[]
+
+  sessions Session[] @relation("TerminalSessions")
+}
+
+model KDSStation {
+  id         Int      @id @default(autoincrement())
+  locationId Int
+  name       String
+  code       String?
+  sortOrder  Int?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+
+  terminals Terminal[]
+  menuItems MenuItem[]
+
+  kitchenTickets KitchenTicket[]
+}
+
+/**
+ * USERS / ROLES / SHIFTS
+ */
+
+model User {
+  id         Int      @id @default(autoincrement())
+  locationId Int
+  firstName  String
+  lastName   String
+  pinCode    String
+  email      String?
+  phone      String?
+  roleId     Int
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  role     Role               @relation(fields: [roleId], references: [id])
+
+  shifts       Shift[]
+  openedOrders Order[]       @relation("OpenedByUser")
+  closedOrders Order[]       @relation("ClosedByUser")
+  savedFilters SavedFilter[]
+
+  kitchenTickets KitchenTicket[]
+
+  sessions Session[] @relation("UserSessions")
+}
+
+model Role {
+  id              Int      @id @default(autoincrement())
+  name            String
+  permissionsJson Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  users User[]
+}
+
+model Shift {
+  id                Int         @id @default(autoincrement())
+  locationId        Int
+  userId            Int
+  terminalId        Int
+  openedAt          DateTime
+  closedAt          DateTime?
+  openingCashAmount Decimal     @db.Decimal(10, 2)
+  closingCashAmount Decimal?    @db.Decimal(10, 2)
+  status            ShiftStatus
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  user     User               @relation(fields: [userId], references: [id])
+  terminal Terminal           @relation(fields: [terminalId], references: [id])
+
+  orders          Order[]
+  payments        Payment[]
+  reportSnapshots ReportSnapshot[]
+}
+
+/**
+ * AREAS / TABLES
+ */
+
+model Area {
+  id         Int      @id @default(autoincrement())
+  locationId Int
+  name       String
+  sortOrder  Int?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  tables   Table[]
+}
+
+model Table {
+  id         Int      @id @default(autoincrement())
+  locationId Int
+  areaId     Int
+  name       String
+  capacity   Int
+  status     String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  area     Area               @relation(fields: [areaId], references: [id])
+
+  orders       Order[]            @relation("TableOrders")
+  reservations ReservationTable[]
+
+  activeOrderId  Int?            @unique
+  activeOrder    Order?          @relation("ActiveOrderForTable", fields: [activeOrderId], references: [id])
+  kitchenTickets KitchenTicket[]
+
+  @@unique([locationId, areaId, name])
+  @@index([locationId])
+  @@index([areaId])
+}
+
+/**
+ * GUESTS / MEMBERSHIP
+ */
+
+model Guest {
+  id         Int      @id @default(autoincrement())
+  locationId Int
+  firstName  String
+  lastName   String
+  phone      String?
+  email      String?
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+
+  memberships  Membership[]
+  reservations Reservation[]
+  orders       Order[]
+}
+
+model Membership {
+  id               Int             @id @default(autoincrement())
+  guestId          Int
+  membershipLevel  MembershipLevel
+  membershipNumber String?
+  discountPercent  Decimal?        @db.Decimal(5, 2)
+  isActive         Boolean         @default(true)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  guest  Guest   @relation(fields: [guestId], references: [id])
+  orders Order[]
+}
+
+/**
+ * RESERVATIONS
+ */
+
+model Reservation {
+  id              Int               @id @default(autoincrement())
+  locationId      Int
+  guestId         Int?
+  reservationTime DateTime
+  partySize       Int
+  status          ReservationStatus
+  source          ReservationSource
+  note            String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  guest    Guest?             @relation(fields: [guestId], references: [id])
+
+  tables ReservationTable[]
+}
+
+model ReservationTable {
+  id            Int @id @default(autoincrement())
+  reservationId Int
+  tableId       Int
+
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  table       Table       @relation(fields: [tableId], references: [id])
+
+  @@unique([reservationId, tableId])
+}
+
+/**
+ * MENU / MODIFIERS
+ */
+
+model MenuCategory {
+  id          Int      @id @default(autoincrement())
+  locationId  Int
+  name        String
+  slug        String?
+  description String?
+  sortOrder   Int?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+
+  items MenuItem[]
+}
+
+model MenuItem {
+  id           Int      @id @default(autoincrement())
+  locationId   Int
+  categoryId   Int
+  name         String
+  sku          String?
+  description  String?
+  basePrice    Decimal  @db.Decimal(10, 2)
+  taxRate      Decimal? @db.Decimal(5, 2)
+  isAlcohol    Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  kdsStationId Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  location   RestaurantLocation @relation(fields: [locationId], references: [id])
+  category   MenuCategory       @relation(fields: [categoryId], references: [id])
+  kdsStation KDSStation?        @relation(fields: [kdsStationId], references: [id])
+
+  modifierGroups MenuItemModifierGroup[]
+  orderItems     OrderItem[]
+}
+
+model ModifierGroup {
+  id          Int      @id @default(autoincrement())
+  locationId  Int
+  name        String
+  minSelected Int?
+  maxSelected Int?
+  isRequired  Boolean  @default(false)
+  sortOrder   Int?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+
+  options   ModifierOption[]
+  menuItems MenuItemModifierGroup[]
+}
+
+model ModifierOption {
+  id              Int      @id @default(autoincrement())
+  modifierGroupId Int
+  name            String
+  priceDelta      Decimal? @db.Decimal(10, 2)
+  sortOrder       Int?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  modifierGroup ModifierGroup       @relation(fields: [modifierGroupId], references: [id])
+  orderItemMods OrderItemModifier[]
+}
+
+model MenuItemModifierGroup {
+  id              Int @id @default(autoincrement())
+  menuItemId      Int
+  modifierGroupId Int
+
+  menuItem      MenuItem      @relation(fields: [menuItemId], references: [id])
+  modifierGroup ModifierGroup @relation(fields: [modifierGroupId], references: [id])
+
+  @@unique([menuItemId, modifierGroupId])
+}
+
+/**
+ * ORDERS / ITEMS / MODIFIERS
+ */
+
+model Order {
+  id                  Int         @id @default(autoincrement())
+  locationId          Int
+  terminalId          Int
+  shiftId             Int
+  tableId             Int?
+  guestId             Int?
+  membershipId        Int?
+  parentOrderId       Int?
+  orderType           OrderType
+  status              OrderStatus
+  subtotalAmount      Decimal     @db.Decimal(10, 2)
+  discountAmount      Decimal     @db.Decimal(10, 2)
+  serviceChargeAmount Decimal     @db.Decimal(10, 2)
+  taxAmount           Decimal     @db.Decimal(10, 2)
+  totalAmount         Decimal     @db.Decimal(10, 2)
+  openedByUserId      Int
+  closedByUserId      Int?
+  openedAt            DateTime
+  closedAt            DateTime?
+  note                String?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  terminal Terminal           @relation(fields: [terminalId], references: [id])
+  shift    Shift              @relation(fields: [shiftId], references: [id])
+
+  tableIdRef Int?   @ignore
+  table      Table? @relation("TableOrders", fields: [tableId], references: [id])
+
+  activeForTable Table? @relation("ActiveOrderForTable")
+
+  guest      Guest?      @relation(fields: [guestId], references: [id])
+  membership Membership? @relation(fields: [membershipId], references: [id])
+
+  parentOrder Order?  @relation("OrderToOrder", fields: [parentOrderId], references: [id])
+  childOrders Order[] @relation("OrderToOrder")
+
+  openedByUser User  @relation("OpenedByUser", fields: [openedByUserId], references: [id])
+  closedByUser User? @relation("ClosedByUser", fields: [closedByUserId], references: [id])
+
+  items    OrderItem[]
+  payments Payment[]
+
+  kitchenTickets KitchenTicket[]
+
+  refunds PaymentRefund[] @relation("OrderRefunds")
+}
+
+model OrderItem {
+  id             Int       @id @default(autoincrement())
+  orderId        Int
+  menuItemId     Int
+  seatNumber     Int?
+  quantity       Int
+  basePrice      Decimal   @db.Decimal(10, 2)
+  discountAmount Decimal   @db.Decimal(10, 2)
+  finalPrice     Decimal   @db.Decimal(10, 2)
+  comment        String?
+  kdsStatus      KdsStatus
+
+  status         OrderItemStatus @default(ACTIVE)
+  voidedAt       DateTime?
+  voidedByUserId Int?
+  voidReason     String?
+
+
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  order    Order    @relation(fields: [orderId], references: [id])
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+
+  modifiers OrderItemModifier[]
+
+  kitchenTicketItems KitchenTicketItem[]
+}
+
+model OrderItemModifier {
+  id               Int      @id @default(autoincrement())
+  orderItemId      Int
+  modifierOptionId Int
+  priceDelta       Decimal? @db.Decimal(10, 2)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  orderItem      OrderItem      @relation(fields: [orderItemId], references: [id])
+  modifierOption ModifierOption @relation(fields: [modifierOptionId], references: [id])
+
+  @@unique([orderItemId, modifierOptionId])
+}
+
+/**
+ * PAYMENTS
+ */
+
+model Payment {
+  id            Int           @id @default(autoincrement())
+  orderId       Int
+  shiftId       Int
+  terminalId    Int
+  amount        Decimal       @db.Decimal(10, 2)
+  tipAmount     Decimal       @db.Decimal(10, 2)
+  paymentMethod PaymentMethod
+  provider      String?
+  transactionId String?
+  status        PaymentStatus
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  order    Order    @relation(fields: [orderId], references: [id])
+  shift    Shift    @relation(fields: [shiftId], references: [id])
+  terminal Terminal @relation(fields: [terminalId], references: [id])
+
+  refunds PaymentRefund[] @relation("PaymentRefunds")
+
+  @@unique([provider, transactionId], name: "provider_transactionId")
+}
+
+/**
+ * REPORTING / CONFIG
+ */
+
+model ReportSnapshot {
+  id         Int        @id @default(autoincrement())
+  locationId Int
+  shiftId    Int?
+  date       DateTime
+  type       ReportType
+  dataJson   Json
+  createdAt  DateTime   @default(now())
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  shift    Shift?             @relation(fields: [shiftId], references: [id])
+}
+
+model DisplayLayout {
+  id         Int      @id @default(autoincrement())
+  locationId Int
+  terminalId Int?
+  name       String
+  configJson Json
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  terminal Terminal?          @relation(fields: [terminalId], references: [id])
+}
+
+model SavedFilter {
+  id         Int              @id @default(autoincrement())
+  locationId Int
+  userId     Int
+  name       String
+  scope      SavedFilterScope
+  filterJson Json
+  isDefault  Boolean          @default(false)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  location RestaurantLocation @relation(fields: [locationId], references: [id])
+  user     User               @relation(fields: [userId], references: [id])
+}
+
+model Session {
+  id         Int      @id @default(autoincrement())
+  token      String   @unique
+  locationId Int
+  terminalId Int
+  userId     Int
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  location RestaurantLocation @relation("LocationSessions", fields: [locationId], references: [id])
+  terminal Terminal           @relation("TerminalSessions", fields: [terminalId], references: [id])
+  user     User               @relation("UserSessions", fields: [userId], references: [id])
+
+  @@index([userId, locationId])
+  @@index([expiresAt])
+}
+
+model KitchenTicket {
+  id              Int                 @id @default(autoincrement())
+  locationId      Int
+  orderId         Int
+  tableId         Int?
+  kdsStationId    Int?
+  terminalId      Int
+  createdByUserId Int
+  status          KitchenTicketStatus @default(OPEN)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  location      RestaurantLocation @relation(fields: [locationId], references: [id])
+  order         Order              @relation(fields: [orderId], references: [id])
+  table         Table?             @relation(fields: [tableId], references: [id])
+  kdsStation    KDSStation?        @relation(fields: [kdsStationId], references: [id])
+  terminal      Terminal           @relation(fields: [terminalId], references: [id])
+  createdByUser User               @relation(fields: [createdByUserId], references: [id])
+
+  items KitchenTicketItem[]
+
+  @@index([locationId, createdAt])
+  @@index([orderId])
+  @@index([kdsStationId, status])
+}
+
+model KitchenTicketItem {
+  id          Int      @id @default(autoincrement())
+  ticketId    Int
+  orderItemId Int
+  quantity    Int
+  createdAt   DateTime @default(now())
+
+  ticket    KitchenTicket @relation(fields: [ticketId], references: [id])
+  orderItem OrderItem     @relation(fields: [orderItemId], references: [id])
+
+  @@unique([orderItemId])
+  @@index([ticketId])
+}
+
+model ApiIdempotency {
+  id           Int      @id @default(autoincrement())
+  key          String   @unique
+  locationId   Int
+  terminalId   Int
+  userId       Int
+  method       String
+  path         String
+  requestHash  String
+  responseJson Json
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([locationId, terminalId, createdAt])
+}
+
+model PaymentRefund {
+  id                  Int           @id @default(autoincrement())
+  paymentId           Int
+  orderId             Int
+  shiftId             Int?
+  terminalId          Int?
+  amount              Decimal       @db.Decimal(12, 2)
+  reason              String?
+  provider            String? // e.g. "stripe", "cash"
+  refundTransactionId String? // e.g. "re_123"
+  status              PaymentStatus @default(APPROVED)
+  refundedAt          DateTime      @default(now())
+  createdAt           DateTime      @default(now())
+
+  order   Order   @relation("OrderRefunds", fields: [orderId], references: [id], onDelete: Cascade)
+  payment Payment @relation("PaymentRefunds", fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, refundTransactionId], name: "provider_refundTransactionId")
+  @@index([orderId])
+  @@index([paymentId])
+}
