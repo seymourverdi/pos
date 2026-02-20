@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { assertOk, setPosToken } from "@/lib/pos/auth-client";
 import { clearSelectedTableId } from "@/lib/pos/pos-state";
+import { PinNumpad } from "@/components/pos/PinNumpad";
 
 type PinAuthResponse = {
   token: string;
@@ -23,6 +24,10 @@ async function pinLogin(locationCode: string, terminalCode: string, pinCode: str
   return assertOk<PinAuthResponse>(res);
 }
 
+function onlyDigits(s: string) {
+  return s.replace(/\D+/g, "");
+}
+
 export default function Page() {
   const router = useRouter();
   const sp = useSearchParams();
@@ -40,6 +45,39 @@ export default function Page() {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const pinMasked = useMemo(() => "•".repeat(pinCode.length), [pinCode.length]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (busy) return;
+
+      if (e.key >= "0" && e.key <= "9") {
+        setPinCode((p) => {
+          if (p.length >= 6) return p;
+          return p + e.key;
+        });
+        return;
+      }
+
+      if (e.key === "Backspace") {
+        setPinCode((p) => p.slice(0, -1));
+        return;
+      }
+
+      if (e.key === "Escape") {
+        setPinCode("");
+      }
+
+      if (e.key === "Enter") {
+        void onSubmit();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, locationCode, terminalCode, pinCode, next]);
 
   async function onSubmit() {
     setBusy(true);
@@ -79,6 +117,7 @@ export default function Page() {
               value={locationCode}
               onChange={(e) => setLocationCode(e.target.value)}
               autoComplete="off"
+              disabled={busy}
             />
           </label>
 
@@ -89,17 +128,28 @@ export default function Page() {
               value={terminalCode}
               onChange={(e) => setTerminalCode(e.target.value)}
               autoComplete="off"
+              disabled={busy}
             />
           </label>
 
           <label className="block">
             <div className="text-xs text-white/60">PIN</div>
             <input
-              className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm"
-              value={pinCode}
-              onChange={(e) => setPinCode(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm tracking-widest"
+              value={pinMasked}
+              readOnly
+              inputMode="none"
               autoComplete="off"
+              onFocus={(e) => e.currentTarget.blur()}
             />
+            <div className="mt-3">
+              <PinNumpad
+                value={pinCode}
+                onChange={(v) => setPinCode(onlyDigits(v).slice(0, 6))}
+                maxLength={6}
+                disabled={busy}
+              />
+            </div>
           </label>
 
           <button
@@ -111,9 +161,7 @@ export default function Page() {
             {busy ? "Signing in..." : "Sign in"}
           </button>
 
-          {next ? (
-            <div className="text-xs text-white/50">After login: {next}</div>
-          ) : null}
+          {next ? <div className="text-xs text-white/50">After login: {next}</div> : null}
         </div>
       </div>
     </div>
