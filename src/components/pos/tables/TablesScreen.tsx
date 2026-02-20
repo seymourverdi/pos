@@ -76,14 +76,13 @@ export default function TablesScreen() {
   );
 
   async function openTable(t: ApiTable) {
-    // Если есть активный заказ — открываем POS экран сразу на нём
+    
     if (t.activeOrderId) {
       router.push(`/pos?orderId=${t.activeOrderId}&tableId=${t.id}`);
       return;
     }
 
-    // Если активного заказа нет — пробуем создать новый (если у тебя есть такой endpoint)
-    // Если endpoint отличается — скажешь, я подправлю под твой.
+    
     try {
       const res = await authFetch("/api/pos/orders", {
         method: "POST",
@@ -122,7 +121,7 @@ export default function TablesScreen() {
           <div className="mt-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
             {error}
             <div className="mt-2 text-xs text-red-200/70">
-              Проверь: браузер реально хранит токен (DevTools Console):{" "}
+             Check: The browser actually stores the token (DevTools Console):{" "}
               <span className="text-red-100">localStorage.getItem("pos_token")</span>
             </div>
           </div>
@@ -136,7 +135,7 @@ export default function TablesScreen() {
           <div className="text-sm text-white/60">Loading…</div>
         ) : areas.length === 0 ? (
           <div className="text-sm text-white/60">
-            No tables returned by API. Проверь ответ: GET <span className="text-white/80">/api/pos/tables</span>
+            No tables returned by API. Check the answer: GET <span className="text-white/80">/api/pos/tables</span>
           </div>
         ) : (
           <div className="space-y-8">

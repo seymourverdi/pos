@@ -11,11 +11,12 @@ type MeResponse = {
   user: { id: number; firstName: string; lastName: string; roleId: number };
 };
 
-export default function RequirePosAuth({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function buildLoginUrl(pathname: string | null) {
+  const next = pathname && pathname.startsWith("/") ? pathname : "/pos";
+  return `/?next=${encodeURIComponent(next)}`;
+}
+
+export default function RequirePosAuth({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
@@ -27,7 +28,7 @@ export default function RequirePosAuth({
       const token = getPosToken();
       if (!token) {
         clearPosToken();
-        router.replace("/");
+        router.replace(buildLoginUrl(pathname));
         return;
       }
 
@@ -45,12 +46,11 @@ export default function RequirePosAuth({
         if (!alive) return;
 
         if (isUnauthorized) {
-          router.replace("/");
+          router.replace(buildLoginUrl(pathname));
           return;
         }
 
-        // Если что-то другое — тоже на логин, чтобы не зависать в POS.
-        router.replace("/");
+        router.replace(buildLoginUrl(pathname));
       }
     }
 
@@ -67,7 +67,7 @@ export default function RequirePosAuth({
       <div className="min-h-screen w-full bg-neutral-950 text-neutral-100">
         <div className="mx-auto flex min-h-screen max-w-5xl items-center justify-center px-6">
           <div className="rounded-2xl border border-white/10 bg-neutral-900/40 px-6 py-5 text-sm text-neutral-300">
-            Проверка сессии…
+            Checking the session...
           </div>
         </div>
       </div>

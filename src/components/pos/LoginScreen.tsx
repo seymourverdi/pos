@@ -44,7 +44,7 @@ export default function LoginScreen() {
   }, [form.locationCode, form.terminalCode, form.pin, busy]);
 
   useEffect(() => {
-    // На всякий случай — вход начинается с чистого состояния.
+    
     clearPosToken();
   }, []);
 
@@ -69,13 +69,13 @@ export default function LoginScreen() {
       const payload = await assertOk<PinResponse>(res);
 
       if (!payload.token || payload.token.trim().length === 0) {
-        throw new Error("Сервер не вернул token");
+        throw new Error("The server did not return a token.");
       }
 
       setPosToken(payload.token);
       router.replace("/pos");
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Ошибка входа";
+      const msg = e instanceof Error ? e.message : "Login error";
       setError(msg);
     } finally {
       setBusy(false);
@@ -197,13 +197,13 @@ export default function LoginScreen() {
                   disabled={busy || form.pin.length === 0}
                   className="text-xs text-neutral-400 hover:text-neutral-200 disabled:opacity-60"
                 >
-                  Очистить PIN
+                  Clear PIN
                 </button>
               </div>
 
               {error ? (
                 <div className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm">
-                  <div className="font-semibold">Ошибка</div>
+                  <div className="font-semibold">Error</div>
                   <div className="mt-1 text-red-100/90">{error}</div>
                 </div>
               ) : null}

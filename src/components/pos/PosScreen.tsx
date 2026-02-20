@@ -39,12 +39,18 @@ type OrderDetailsResponse = {
     };
     items: Array<{
       id: number;
+      menuItemId?: number;
       quantity: number;
       finalPrice: string;
       status?: string;
       kdsStatus?: string;
       menuItem: { id: number; name: string; sku?: string | null };
-      modifiers?: Array<{ id: number; priceDelta?: string | null }>;
+      modifiers?: Array<{
+        id: number;
+        modifierOptionId: number;
+        priceDelta: string | null;
+        option: { id: number; name: string; group: { id: number; name: string } };
+      }>;
     }>;
   };
 };

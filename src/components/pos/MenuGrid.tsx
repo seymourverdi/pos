@@ -1,6 +1,6 @@
 "use client";
 
-type MenuItem = { id: number; name: string; basePrice: string; sku?: string | null };
+type MenuItem = { id: number; name: string; basePrice: string; sku?: string | null; hasModifiers?: boolean };
 
 export default function MenuGrid(props: {
   title: string;

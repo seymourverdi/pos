@@ -121,7 +121,7 @@ export async function GET(req: Request, ctx: RouteContext) {
                   select: {
                     id: true,
                     name: true,
-                    modifierGroupId: true,
+                    modifierGroup: { select: { id: true, name: true } },
                   },
                 },
               },
@@ -236,7 +236,11 @@ export async function GET(req: Request, ctx: RouteContext) {
               id: m.id,
               modifierOptionId: m.modifierOptionId,
               priceDelta: m.priceDelta === null ? null : String(m.priceDelta),
-              modifierOption: m.modifierOption,
+              option: {
+                id: m.modifierOption.id,
+                name: m.modifierOption.name,
+                group: m.modifierOption.modifierGroup,
+              },
             })),
           })),
           payments: order.payments.map((p) => ({

@@ -79,7 +79,7 @@ export async function PATCH(req: Request, ctx: RouteContext) {
         const upd = await tx.orderItem.updateMany({
           where: {
             id: { in: orderItemIds },
-            status: "ACTIVE", // ← ВАЖНО
+            status: "ACTIVE",
           },
           data: { kdsStatus: "SERVED" as KdsStatus },
         });
