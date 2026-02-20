@@ -547,12 +547,12 @@ model OrderItemModifier {
 
 model Payment {
   id            Int           @id @default(autoincrement())
-  orderId       Int
+  orderId       Intƒ
   shiftId       Int
   terminalId    Int
   amount        Decimal       @db.Decimal(10, 2)
   tipAmount     Decimal       @db.Decimal(10, 2)
-  paymentMethod PaymentMethod
+  paymentMethod PaymentMethodƒ
   provider      String?
   transactionId String?
   status        PaymentStatus

@@ -1,235 +1,339 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { authFetch, assertOk } from "@/lib/pos/auth-client";
 
-export type ModifierOptionDto = {
+type ModifierLine = {
   id: number;
-  name: string;
-  priceDelta: string; // "0.00"
+  modifierOptionId: number;
+  priceDelta: string | null;
+  option: {
+    id: number;
+    name: string;
+    group: { id: number; name: string };
+  };
 };
 
-export type ModifierGroupDto = {
+type ModifierOption = {
+  id: number;
+  name: string;
+  priceDelta: string | null;
+  sortOrder: number | null;
+};
+
+type ModifierGroup = {
   id: number;
   name: string;
   isRequired: boolean;
   minSelected: number | null;
   maxSelected: number | null;
-  options: ModifierOptionDto[];
+  sortOrder: number | null;
+  options: ModifierOption[];
 };
 
-type SelectionMap = Record<number, number[]>; // groupId -> optionIds[]
+type GroupsResponse = {
+  ok: true;
+  menuItemId: number;
+  groups: ModifierGroup[];
+};
 
-function cn(...xs: Array<string | false | null | undefined>) {
-  return xs.filter(Boolean).join(" ");
+type Props = {
+  open: boolean;
+  orderId: number;
+  itemId: number;
+  menuItemId: number;
+  itemName: string;
+  initialModifiers: ModifierLine[];
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+};
+
+function clamp(n: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, n));
 }
 
-function toNumberSafe(s: string): number {
-  const n = Number(s);
-  return Number.isFinite(n) ? n : 0;
+function groupLimits(g: ModifierGroup): { min: number; max: number; mode: "single" | "multi" } {
+  const max = g.maxSelected ?? (g.isRequired ? 1 : 999);
+  const min = g.minSelected ?? (g.isRequired ? 1 : 0);
+  const maxClamped = clamp(max, 0, 999);
+  const minClamped = clamp(min, 0, maxClamped);
+  const mode: "single" | "multi" = maxClamped <= 1 ? "single" : "multi";
+  return { min: minClamped, max: maxClamped, mode };
 }
 
-function fmtMoney(n: number) {
-  return n.toFixed(2);
-}
-
-function groupRuleText(g: ModifierGroupDto) {
-  const min = g.minSelected ?? 0;
-  const max = g.maxSelected ?? 0;
-
-  if (g.isRequired && (min > 0 || max > 0)) return `Required: ${min}${max ? `–${max}` : ""}`;
-  if (g.isRequired) return "Required";
-  if (min > 0 || max > 0) return `Optional: ${min}${max ? `–${max}` : ""}`;
-  return "Optional";
-}
-
-function validate(groups: ModifierGroupDto[], sel: SelectionMap) {
-  const errors: string[] = [];
+function computeExtra(groups: ModifierGroup[], selected: Set<number>): string {
+  let sum = 0;
 
   for (const g of groups) {
-    const chosen = sel[g.id] ?? [];
-    const count = chosen.length;
-
-    const min = g.minSelected ?? (g.isRequired ? 1 : 0);
-    const max = g.maxSelected ?? 0;
-
-    if (min > 0 && count < min) {
-      errors.push(`"${g.name}" requires at least ${min} selection(s).`);
-    }
-    if (max > 0 && count > max) {
-      errors.push(`"${g.name}" allows at most ${max} selection(s).`);
+    for (const o of g.options) {
+      if (!selected.has(o.id)) continue;
+      if (!o.priceDelta) continue;
+      const n = Number(o.priceDelta);
+      if (Number.isFinite(n)) sum += n;
     }
   }
 
-  return errors;
+  return sum.toFixed(2);
 }
 
-export default function ModifiersModal(props: {
-  open: boolean;
-  title: string;
-  groups: ModifierGroupDto[];
-  selection: SelectionMap;
-  onChangeSelection: (next: SelectionMap) => void;
+async function fetchGroups(menuItemId: number) {
+  const res = await authFetch(`/api/pos/menu/items/${menuItemId}/modifier-groups`, { method: "GET" });
+  return assertOk<GroupsResponse>(res);
+}
 
-  busy?: boolean;
-  error?: string | null;
+async function replaceModifiers(orderId: number, itemId: number, modifierOptionIds: number[]) {
+  const res = await authFetch(`/api/pos/orders/${orderId}/items/${itemId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      action: "replaceModifiers",
+      modifierOptionIds,
+    }),
+  });
 
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const rulesErrors = useMemo(() => validate(props.groups, props.selection), [props.groups, props.selection]);
+  return assertOk<{ ok: true }>(res);
+}
 
-  const selectedOptionIds = useMemo(() => {
-    const out: number[] = [];
-    for (const g of props.groups) {
-      const ids = props.selection[g.id] ?? [];
-      for (const id of ids) out.push(id);
+export default function ModifiersModal({
+  open,
+  orderId,
+  itemId,
+  menuItemId,
+  itemName,
+  initialModifiers,
+  onClose,
+  onSaved,
+}: Props) {
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [groups, setGroups] = useState<ModifierGroup[]>([]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+
+  const initialSelected = useMemo(() => {
+    return new Set(initialModifiers.map((m) => m.option.id));
+  }, [initialModifiers]);
+
+  const extra = useMemo(() => computeExtra(groups, selected), [groups, selected]);
+
+  const validation = useMemo(() => {
+    const perGroup: Array<{ groupId: number; ok: boolean; message: string | null }> = [];
+
+    for (const g of groups) {
+      const { min, max } = groupLimits(g);
+      const picked = g.options.filter((o) => selected.has(o.id)).length;
+
+      if (picked < min) {
+        perGroup.push({
+          groupId: g.id,
+          ok: false,
+          message: `Select at least ${min}.`,
+        });
+        continue;
+      }
+
+      if (picked > max) {
+        perGroup.push({
+          groupId: g.id,
+          ok: false,
+          message: `Select at most ${max}.`,
+        });
+        continue;
+      }
+
+      perGroup.push({ groupId: g.id, ok: true, message: null });
     }
-    return out;
-  }, [props.groups, props.selection]);
 
-  const extraTotal = useMemo(() => {
-    let sum = 0;
-    const optPrice = new Map<number, number>();
-    for (const g of props.groups) {
-      for (const o of g.options) optPrice.set(o.id, toNumberSafe(o.priceDelta));
-    }
-    for (const id of selectedOptionIds) sum += optPrice.get(id) ?? 0;
-    return sum;
-  }, [props.groups, selectedOptionIds]);
+    const allOk = perGroup.every((x) => x.ok);
+    return { allOk, perGroup };
+  }, [groups, selected]);
 
   useEffect(() => {
-    if (!props.open) return;
+    if (!open) return;
 
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") props.onClose();
-    }
+    let alive = true;
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [props.open, props.onClose]);
+    async function run() {
+      setLoading(true);
+      setSaving(false);
+      setError(null);
 
-  if (!props.open) return null;
+      setSelected(new Set(initialSelected));
 
-  function toggleOption(group: ModifierGroupDto, optionId: number) {
-    const current = props.selection[group.id] ?? [];
-    const isSelected = current.includes(optionId);
-
-    const max = group.maxSelected ?? 0;
-
-    let next: number[] = current.slice();
-
-    if (isSelected) {
-      next = next.filter((x) => x !== optionId);
-    } else {
-      if (max === 1) {
-        next = [optionId];
-      } else if (max > 0 && current.length >= max) {
-        
-        return;
-      } else {
-        next.push(optionId);
+      try {
+        const data = await fetchGroups(menuItemId);
+        if (!alive) return;
+        setGroups(data.groups);
+      } catch (e) {
+        if (!alive) return;
+        setError(e instanceof Error ? e.message : "Error");
+        setGroups([]);
+      } finally {
+        if (!alive) return;
+        setLoading(false);
       }
     }
 
-    props.onChangeSelection({ ...props.selection, [group.id]: next });
+    void run();
+
+    return () => {
+      alive = false;
+    };
+  }, [open, menuItemId, initialSelected]);
+
+  function toggleOption(group: ModifierGroup, optionId: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const { mode } = groupLimits(group);
+
+      if (mode === "single") {
+        for (const o of group.options) next.delete(o.id);
+        next.add(optionId);
+        return next;
+      }
+
+      if (next.has(optionId)) next.delete(optionId);
+      else next.add(optionId);
+
+      const { max } = groupLimits(group);
+      if (max >= 0) {
+        const picked = group.options.filter((o) => next.has(o.id));
+        if (picked.length > max) {
+          next.delete(optionId);
+        }
+      }
+
+      return next;
+    });
   }
 
   function clearAll() {
-    const next: SelectionMap = {};
-    props.onChangeSelection(next);
+    setSelected(new Set());
   }
 
-  const canConfirm = rulesErrors.length === 0 && !props.busy;
+  async function handleSave() {
+    if (saving) return;
+
+    setError(null);
+
+    if (!validation.allOk) {
+      setError("Please fix modifier selection rules.");
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const modifierOptionIds = Array.from(selected.values());
+      await replaceModifiers(orderId, itemId, modifierOptionIds);
+      await onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50">
-      <div
-        className="absolute inset-0 bg-black/70"
-        onClick={() => {
-          if (!props.busy) props.onClose();
-        }}
-      />
-
-      <div className="absolute inset-0 flex items-center justify-center p-6">
-        <div className="w-full max-w-[760px] rounded-2xl border border-white/10 bg-zinc-950 text-white shadow-xl">
-          <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between gap-4">
-            <div>
-              <div className="text-lg font-semibold">{props.title}</div>
-              <div className="mt-1 text-sm text-white/60">
-                Extra: ${fmtMoney(extraTotal)} · Selected: {selectedOptionIds.length}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-2 text-sm font-semibold disabled:opacity-60"
-                disabled={props.busy}
-                onClick={clearAll}
-              >
-                Clear
-              </button>
-
-              <button
-                className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-2 text-sm font-semibold disabled:opacity-60"
-                disabled={props.busy}
-                onClick={props.onClose}
-              >
-                Close
-              </button>
-            </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-6">
+      <div className="w-full max-w-[740px] rounded-3xl border border-white/10 bg-neutral-950 shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-5">
+          <div>
+            <div className="text-xs text-white/60">Modifiers</div>
+            <div className="mt-1 text-lg font-semibold">{itemName}</div>
+            <div className="mt-1 text-xs text-white/60">Extra: ${extra}</div>
           </div>
 
-          <div className="px-6 py-5 max-h-[70vh] overflow-auto">
-            {props.groups.length === 0 ? (
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-5 text-sm text-white/70">
-                No modifiers available.
-              </div>
-            ) : null}
+          <div className="flex items-center gap-3">
+            <button
+              className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-2 text-sm font-semibold disabled:opacity-50"
+              onClick={clearAll}
+              disabled={loading || saving}
+              type="button"
+            >
+              Clear
+            </button>
 
+            <button
+              className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-2 text-sm font-semibold disabled:opacity-50"
+              onClick={onClose}
+              disabled={saving}
+              type="button"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div className="px-6 py-5">
+          {error && (
+            <div className="mb-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-100">
+              {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70">
+              Loading modifiers...
+            </div>
+          ) : groups.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70">
+              No modifiers for this item.
+            </div>
+          ) : (
             <div className="space-y-4">
-              {props.groups.map((g) => {
-                const chosen = props.selection[g.id] ?? [];
-                const max = g.maxSelected ?? 0;
-                const min = g.minSelected ?? (g.isRequired ? 1 : 0);
+              {groups.map((g) => {
+                const { min, max, mode } = groupLimits(g);
+                const picked = g.options.filter((o) => selected.has(o.id)).length;
+                const ruleText = mode === "single" ? "Single" : `Multi ${min}-${max}`;
+
+                const groupValidation = validation.perGroup.find((x) => x.groupId === g.id);
+                const groupError = groupValidation && !groupValidation.ok ? groupValidation.message : null;
 
                 return (
-                  <div key={g.id} className="rounded-2xl border border-white/10 bg-white/5">
-                    <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+                  <div key={g.id} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                    <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="font-semibold">{g.name}</div>
-                        <div className="mt-1 text-sm text-white/60">
-                          {groupRuleText(g)} · Selected: {chosen.length}
-                          {max > 0 ? ` / ${max}` : ""}
-                          {min > 0 ? ` (min ${min})` : ""}
+                        <div className="text-sm font-semibold">{g.name}</div>
+                        <div className="mt-1 text-xs text-white/60">
+                          {ruleText} · Selected {picked}
                         </div>
                       </div>
+
+                      <div className="text-xs text-white/50">{mode === "single" ? "Single" : "Multiple"}</div>
                     </div>
 
-                    <div className="p-4 grid grid-cols-2 gap-3">
+                    {groupError && (
+                      <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-100">
+                        {groupError}
+                      </div>
+                    )}
+
+                    <div className="mt-4 flex flex-wrap gap-2">
                       {g.options.map((o) => {
-                        const selected = chosen.includes(o.id);
-                        const disabled = !selected && max > 0 && chosen.length >= max && max !== 1;
+                        const isOn = selected.has(o.id);
+                        const deltaText =
+                          o.priceDelta && Number(o.priceDelta) !== 0
+                            ? ` (+$${Number(o.priceDelta).toFixed(2)})`
+                            : "";
 
                         return (
                           <button
                             key={o.id}
-                            type="button"
-                            disabled={disabled || props.busy}
+                            className={[
+                              "rounded-xl px-3 py-2 text-sm font-semibold transition border",
+                              isOn
+                                ? "bg-white/15 border-white/20"
+                                : "bg-white/5 hover:bg-white/10 border-white/10",
+                            ].join(" ")}
                             onClick={() => toggleOption(g, o.id)}
-                            className={cn(
-                              "text-left rounded-xl border px-4 py-3 transition",
-                              selected
-                                ? "border-emerald-500/30 bg-emerald-500/10"
-                                : "border-white/10 bg-white/5 hover:bg-white/10",
-                              "disabled:opacity-60",
-                            )}
+                            disabled={saving}
+                            type="button"
                           >
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="font-semibold">{o.name}</div>
-                              <div className="text-sm text-white/70">
-                                {toNumberSafe(o.priceDelta) === 0 ? "+0.00" : `+${fmtMoney(toNumberSafe(o.priceDelta))}`}
-                              </div>
-                            </div>
+                            {o.name}
+                            <span className="text-white/60">{deltaText}</span>
                           </button>
                         );
                       })}
@@ -238,37 +342,30 @@ export default function ModifiersModal(props: {
                 );
               })}
             </div>
+          )}
 
-            {props.error ? (
-              <div className="mt-4 rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-200">
-                {props.error}
-              </div>
-            ) : null}
+          <div className="mt-5 flex items-center justify-between gap-3 border-t border-white/10 pt-4">
+            <div className="text-xs text-white/60">Review selections and confirm.</div>
 
-            {rulesErrors.length > 0 ? (
-              <div className="mt-4 rounded-2xl border border-yellow-500/20 bg-yellow-500/10 p-4 text-sm text-yellow-100">
-                <div className="font-semibold">Check selections</div>
-                <ul className="mt-2 list-disc pl-5 space-y-1">
-                  {rulesErrors.map((x) => (
-                    <li key={x}>{x}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
+            <div className="flex items-center gap-3">
+              <button
+                className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-2 text-sm font-semibold disabled:opacity-50"
+                onClick={onClose}
+                disabled={saving}
+                type="button"
+              >
+                Cancel
+              </button>
 
-          <div className="px-6 py-4 border-t border-white/10 flex items-center justify-between gap-3">
-            <div className="text-sm text-white/60">
-              {canConfirm ? "Ready to add item." : "Select required modifiers to continue."}
+              <button
+                className="rounded-xl bg-indigo-600 hover:bg-indigo-500 transition px-5 py-2 text-sm font-semibold disabled:opacity-50"
+                onClick={() => void handleSave()}
+                disabled={saving || loading || groups.length === 0}
+                type="button"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
             </div>
-
-            <button
-              className="rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 transition px-5 py-3 text-sm font-semibold border border-emerald-500/30 disabled:opacity-60"
-              disabled={!canConfirm}
-              onClick={props.onConfirm}
-            >
-              {props.busy ? "Adding..." : "Add to order"}
-            </button>
           </div>
         </div>
       </div>

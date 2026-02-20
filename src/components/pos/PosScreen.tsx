@@ -39,7 +39,7 @@ type OrderDetailsResponse = {
     };
     items: Array<{
       id: number;
-      menuItemId?: number;
+      menuItemId: number;
       quantity: number;
       finalPrice: string;
       status?: string;
@@ -247,6 +247,7 @@ function PosScreenInner() {
             <button
               className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-3 text-sm font-semibold"
               onClick={() => router.replace("/pos/tables")}
+              type="button"
             >
               Select table
             </button>
@@ -254,6 +255,7 @@ function PosScreenInner() {
             <button
               className="rounded-xl bg-white/10 hover:bg-white/15 transition px-4 py-3 text-sm font-semibold"
               onClick={() => void bootstrap()}
+              type="button"
             >
               Retry
             </button>
@@ -287,6 +289,7 @@ function PosScreenInner() {
                 clearSelectedTableId();
                 router.replace("/pos/tables");
               }}
+              type="button"
             >
               Change table
             </button>

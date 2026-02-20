@@ -3,6 +3,29 @@
 import { useMemo, useState } from "react";
 import { Prisma } from "@prisma/client";
 import { authFetch, assertOk } from "@/lib/pos/auth-client";
+import ModifiersModal from "@/components/pos/ModifiersModal";
+
+type ModifierLine = {
+  id: number;
+  modifierOptionId: number;
+  priceDelta: string | null;
+  option: {
+    id: number;
+    name: string;
+    group: { id: number; name: string };
+  };
+};
+
+type OrderItem = {
+  id: number;
+  menuItemId: number;
+  quantity: number;
+  finalPrice: string;
+  status?: string; // "ACTIVE" | "VOID"
+  kdsStatus?: string;
+  menuItem: { id: number; name: string; sku?: string | null };
+  modifiers?: ModifierLine[];
+};
 
 type Order = {
   id: number;
@@ -16,14 +39,7 @@ type Order = {
     taxAmount: string;
     totalAmount: string;
   };
-  items: Array<{
-    id: number;
-    quantity: number;
-    finalPrice: string;
-    status?: string; // "ACTIVE" | "VOID"
-    kdsStatus?: string;
-    menuItem: { id: number; name: string; sku?: string | null };
-  }>;
+  items: OrderItem[];
 };
 
 type Props = {
@@ -37,6 +53,27 @@ function money(s: string): string {
   } catch {
     return s;
   }
+}
+
+function isVoidedItem(status: string | undefined): boolean {
+  return (status ?? "ACTIVE") === "VOID";
+}
+
+function formatModifiersInline(mods: ModifierLine[] | undefined): string | null {
+  if (!mods || mods.length === 0) return null;
+
+  const groups = new Map<string, string[]>();
+
+  for (const m of mods) {
+    const g = m.option.group.name;
+    const o = m.option.name;
+    const arr = groups.get(g) ?? [];
+    arr.push(o);
+    groups.set(g, arr);
+  }
+
+  const parts = Array.from(groups.entries()).map(([g, opts]) => `${g}: ${opts.join(", ")}`);
+  return parts.join(" · ");
 }
 
 async function voidItem(orderId: number, itemId: number, reason: string) {
@@ -63,36 +100,27 @@ async function sendToKitchen(orderId: number) {
     method: "POST",
   });
 
-  return assertOk<{
-    ok: true;
-    skippedAlreadySentCount?: number;
-    totalSentCount?: number;
-  }>(res);
+  return assertOk<{ ok: true }>(res);
 }
 
 export default function OrderPanel({ order, onRefresh }: Props) {
   const [busyVoidItemId, setBusyVoidItemId] = useState<number | null>(null);
   const [busySend, setBusySend] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+
+  const [modalsOpenItemId, setModalsOpenItemId] = useState<number | null>(null);
 
   const lines = useMemo(() => order?.items ?? [], [order]);
 
-  const activeItemsCount = useMemo(() => {
-    return lines.filter((it) => (it.status ?? "ACTIVE") !== "VOID").length;
+  const activeItemForModal = useMemo(() => {
+    if (!order) return null;
+    if (!modalsOpenItemId) return null;
+    return order.items.find((x) => x.id === modalsOpenItemId) ?? null;
+  }, [order, modalsOpenItemId]);
+
+  const hasActiveItems = useMemo(() => {
+    return lines.some((it) => !isVoidedItem(it.status));
   }, [lines]);
-
-  const isPaidOrVoided = useMemo(() => {
-    const s = (order?.status ?? "").toUpperCase();
-    return s === "PAID" || s === "VOIDED";
-  }, [order?.status]);
-
-  const canSendToKitchen = useMemo(() => {
-    if (!order) return false;
-    if (busySend) return false;
-    if (isPaidOrVoided) return false;
-    return activeItemsCount > 0;
-  }, [order, busySend, isPaidOrVoided, activeItemsCount]);
 
   async function handleVoid(itemId: number) {
     if (!order) return;
@@ -101,7 +129,6 @@ export default function OrderPanel({ order, onRefresh }: Props) {
     if (!reason) return;
 
     setError(null);
-    setInfo(null);
     setBusyVoidItemId(itemId);
 
     try {
@@ -116,28 +143,12 @@ export default function OrderPanel({ order, onRefresh }: Props) {
 
   async function handleSendToKitchen() {
     if (!order) return;
-    if (!canSendToKitchen) return;
 
     setError(null);
-    setInfo(null);
     setBusySend(true);
 
     try {
-      const r = await sendToKitchen(order.id);
-      const sent = typeof r.totalSentCount === "number" ? r.totalSentCount : null;
-      const skipped =
-        typeof r.skippedAlreadySentCount === "number" ? r.skippedAlreadySentCount : null;
-
-      if (sent !== null) {
-        if (skipped !== null && skipped > 0) {
-          setInfo(`Sent ${sent}. Skipped ${skipped} already sent.`);
-        } else {
-          setInfo(`Sent ${sent}.`);
-        }
-      } else {
-        setInfo("Sent to kitchen.");
-      }
-
+      await sendToKitchen(order.id);
       await onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
@@ -147,14 +158,6 @@ export default function OrderPanel({ order, onRefresh }: Props) {
   }
 
   const total = order ? money(order.totals.totalAmount) : "0.00";
-
-  const sendDisabledReason = useMemo(() => {
-    if (!order) return "No order";
-    if (busySend) return "Sending";
-    if (isPaidOrVoided) return `Order is ${order.status}`;
-    if (activeItemsCount <= 0) return "No active items";
-    return null;
-  }, [order, busySend, isPaidOrVoided, activeItemsCount]);
 
   return (
     <div className="h-full border-l border-white/10 bg-black">
@@ -185,18 +188,11 @@ export default function OrderPanel({ order, onRefresh }: Props) {
           </div>
         )}
 
-        {info && !error && (
-          <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.04] p-3 text-sm text-white/80">
-            {info}
-          </div>
-        )}
-
         <div className="mt-4 grid grid-cols-2 gap-3">
           <button
             className="rounded-xl bg-indigo-600 hover:bg-indigo-500 transition px-4 py-3 text-sm font-semibold disabled:opacity-50"
             onClick={() => void handleSendToKitchen()}
-            disabled={!canSendToKitchen}
-            title={sendDisabledReason ?? undefined}
+            disabled={!order || busySend || !hasActiveItems}
             type="button"
           >
             {busySend ? "Sending..." : "Send to kitchen"}
@@ -210,10 +206,6 @@ export default function OrderPanel({ order, onRefresh }: Props) {
             Pay
           </button>
         </div>
-
-        {sendDisabledReason && !canSendToKitchen && (
-          <div className="mt-2 text-xs text-white/50">{sendDisabledReason}</div>
-        )}
       </div>
 
       <div className="p-4 space-y-3">
@@ -221,8 +213,11 @@ export default function OrderPanel({ order, onRefresh }: Props) {
           <div className="text-sm text-white/50">No items</div>
         ) : (
           lines.map((it) => {
-            const isVoided = (it.status ?? "ACTIVE") === "VOID";
+            const isVoided = isVoidedItem(it.status);
             const busy = busyVoidItemId === it.id;
+
+            const modsInline = formatModifiersInline(it.modifiers);
+            const canEditMods = !isVoided;
 
             return (
               <div
@@ -230,7 +225,7 @@ export default function OrderPanel({ order, onRefresh }: Props) {
                 className="rounded-2xl border border-white/10 bg-white/[0.04] p-3"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-sm font-semibold">{it.menuItem.name}</div>
                     <div className="mt-1 text-xs text-white/60">
                       Qty: {it.quantity} · ${money(it.finalPrice)}
@@ -239,12 +234,31 @@ export default function OrderPanel({ order, onRefresh }: Props) {
                       Status: {isVoided ? "VOID" : "ACTIVE"}
                       {it.kdsStatus ? ` · KDS: ${it.kdsStatus}` : ""}
                     </div>
+
+                    {modsInline && (
+                      <div className="mt-2 text-xs text-white/70 truncate">
+                        {modsInline}
+                      </div>
+                    )}
+
+                    {canEditMods && (
+                      <div className="mt-2">
+                        <button
+                          className="rounded-xl bg-white/10 hover:bg-white/15 transition px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                          onClick={() => setModalsOpenItemId(it.id)}
+                          disabled={!order || busySend}
+                          type="button"
+                        >
+                          Edit modifiers
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <button
                     className="rounded-xl bg-white/10 hover:bg-white/15 transition px-3 py-2 text-xs font-semibold disabled:opacity-50"
                     onClick={() => void handleVoid(it.id)}
-                    disabled={!order || busy || isVoided || busySend || isPaidOrVoided}
+                    disabled={!order || busy || isVoided || busySend}
                     type="button"
                   >
                     {isVoided ? "Voided" : busy ? "Voiding..." : "Void"}
@@ -255,6 +269,22 @@ export default function OrderPanel({ order, onRefresh }: Props) {
           })
         )}
       </div>
+
+      {order && activeItemForModal && (
+        <ModifiersModal
+          open={!!modalsOpenItemId}
+          orderId={order.id}
+          itemId={activeItemForModal.id}
+          menuItemId={activeItemForModal.menuItemId}
+          itemName={activeItemForModal.menuItem.name}
+          initialModifiers={activeItemForModal.modifiers ?? []}
+          onClose={() => setModalsOpenItemId(null)}
+          onSaved={async () => {
+            setModalsOpenItemId(null);
+            await onRefresh();
+          }}
+        />
+      )}
     </div>
   );
 }
